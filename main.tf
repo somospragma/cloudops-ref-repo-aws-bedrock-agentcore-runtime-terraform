@@ -109,22 +109,79 @@ resource "aws_bedrockagentcore_agent_runtime" "this" {
 }
 
 # CloudWatch Log Group for Agent Runtime DEFAULT endpoint
-# AgentCore crea automáticamente un endpoint DEFAULT al crear el runtime,
-# con su propio log group en la ruta {agent_runtime_id}-DEFAULT.
-resource "aws_cloudwatch_log_group" "agent_runtime_default_endpoint" {
+# AgentCore crea este log group ({agent_runtime_id}-DEFAULT) al crear el runtime, así que un
+# aws_cloudwatch_log_group fallaba siempre con ResourceAlreadyExistsException. Su nombre depende del id del
+# runtime, que se conoce después del apply: no se puede importar (el id de un import se conoce en el plan) y
+# ningún recurso del provider fija retención o KMS en un log group que no administra. El script lo crea si
+# falta, le pone retención, clave KMS y tags, y lo borra en el destroy. Necesita la CLI de AWS; corre con el perfil
+# y el rol de var.cli_credentials, que el Root iguala a los de su provider.
+resource "terraform_data" "default_log_group" {
   for_each = var.agent_runtimes
 
-  name              = "${local.log_group_prefix}/${aws_bedrockagentcore_agent_runtime.this[each.key].agent_runtime_id}-DEFAULT"
-  retention_in_days = each.value.log_retention_days
-  kms_key_id        = each.value.kms_key_id
+  # Un runtime nuevo es un log group nuevo: se borra el anterior y se crea el nuevo.
+  triggers_replace = [aws_bedrockagentcore_agent_runtime.this[each.key].agent_runtime_id]
 
-  # PC-IAC-004: Tag Name explícito + additional_tags.
-  tags = merge(
-    { Name = "${local.log_group_prefix}/${aws_bedrockagentcore_agent_runtime.this[each.key].agent_runtime_id}-DEFAULT" },
-    var.additional_tags
-  )
+  # El provisioner de destroy solo puede leer self.
+  input = {
+    name       = "${local.log_group_prefix}/${aws_bedrockagentcore_agent_runtime.this[each.key].agent_runtime_id}-DEFAULT"
+    arn        = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${local.log_group_prefix}/${aws_bedrockagentcore_agent_runtime.this[each.key].agent_runtime_id}-DEFAULT"
+    region     = data.aws_region.current.region
+    account_id = data.aws_caller_identity.current.account_id
+    profile    = var.cli_credentials.profile
+    role_arn   = var.cli_credentials.role_arn
+  }
 
-  provider = aws.project
+  provisioner "local-exec" {
+    command = "bash \"${path.module}/scripts/default-log-group.sh\" ensure"
+    environment = {
+      LG_NAME           = self.input.name
+      LG_REGION         = self.input.region
+      LG_ACCOUNT_ID     = self.input.account_id
+      LG_PROFILE        = self.input.profile
+      LG_ROLE_ARN       = self.input.role_arn
+      LG_RETENTION_DAYS = each.value.log_retention_days
+      LG_KMS_KEY_ID     = each.value.kms_key_id == null ? "" : each.value.kms_key_id
+      LG_TAGS_JSON      = jsonencode(merge({ Name = self.input.name }, var.additional_tags))
+    }
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "bash \"${path.module}/scripts/default-log-group.sh\" delete"
+    environment = {
+      LG_NAME       = self.input.name
+      LG_REGION     = self.input.region
+      LG_ACCOUNT_ID = self.input.account_id
+      LG_PROFILE    = self.input.profile
+      LG_ROLE_ARN   = self.input.role_arn
+    }
+  }
+}
+
+# Vuelve a aplicar retención, clave KMS y tags cuando cambian, sin recrear ni borrar el log group.
+resource "terraform_data" "default_log_group_settings" {
+  for_each = var.agent_runtimes
+
+  triggers_replace = [
+    terraform_data.default_log_group[each.key].input.name,
+    each.value.log_retention_days,
+    each.value.kms_key_id,
+    var.additional_tags,
+  ]
+
+  provisioner "local-exec" {
+    command = "bash \"${path.module}/scripts/default-log-group.sh\" ensure"
+    environment = {
+      LG_NAME           = terraform_data.default_log_group[each.key].input.name
+      LG_REGION         = terraform_data.default_log_group[each.key].input.region
+      LG_ACCOUNT_ID     = terraform_data.default_log_group[each.key].input.account_id
+      LG_PROFILE        = terraform_data.default_log_group[each.key].input.profile
+      LG_ROLE_ARN       = terraform_data.default_log_group[each.key].input.role_arn
+      LG_RETENTION_DAYS = each.value.log_retention_days
+      LG_KMS_KEY_ID     = each.value.kms_key_id == null ? "" : each.value.kms_key_id
+      LG_TAGS_JSON      = jsonencode(merge({ Name = terraform_data.default_log_group[each.key].input.name }, var.additional_tags))
+    }
+  }
 }
 
 # CloudWatch Log Group for Agent Runtime custom endpoint
@@ -168,7 +225,7 @@ resource "aws_bedrockagentcore_agent_runtime_endpoint" "this" {
 
   # Asegurar que los log groups existan antes de que el endpoint lo necesite
   depends_on = [
-    aws_cloudwatch_log_group.agent_runtime_default_endpoint,
+    terraform_data.default_log_group_settings,
     aws_cloudwatch_log_group.agent_runtime_endpoint
   ]
 

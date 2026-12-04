@@ -222,6 +222,22 @@ variable "additional_tags" {
   }
 }
 
+# Credenciales de la CLI que adopta el log group DEFAULT (scripts/default-log-group.sh).
+# La CLI no ve las credenciales del provider: se le pasan las mismas que usa el Root.
+variable "cli_credentials" {
+  description = "Perfil y rol que usa la CLI de AWS del script del log group DEFAULT; deben ser los del provider del Root. Vacíos, la CLI usa las credenciales del entorno."
+  type = object({
+    profile  = optional(string, "")
+    role_arn = optional(string, "")
+  })
+  default = {}
+
+  validation {
+    condition     = var.cli_credentials.role_arn == "" || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.cli_credentials.role_arn))
+    error_message = "cli_credentials.role_arn must be empty or an IAM role ARN."
+  }
+}
+
 # Encryption Configuration (PC-IAC-020)
 variable "enable_encryption" {
   description = "Enable encryption for all resources (always true for security compliance)"

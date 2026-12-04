@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- El log group del endpoint DEFAULT ya no hace fallar el primer apply con `ResourceAlreadyExistsException`: AgentCore lo crea junto con el runtime, así que un script (`scripts/default-log-group.sh`, que corre `terraform_data`) lo crea si falta y le aplica retención, clave KMS y tags. Requiere la CLI de AWS, que corre con el perfil y el rol de `cli_credentials`.
+
 ### Added
+- `cli_credentials` (perfil y rol a asumir) para que la CLI del log group DEFAULT use la misma identidad que el provider del Root.
+- Pruebas con `terraform test` y provider simulado en `tests/` (PC-IAC-018).
+- `sample/terraform.tfvars`, versionado con valores ficticios (PC-IAC-001).
 - Soporte para `platform_version` (`V1`|`V2`) en `agent_runtimes`, que controla cómo AgentCore arranca el agente. `V2` restaura cada instancia desde un snapshot preparado (cold starts consistentes, facturación por uso). Cuando se omite, aplica el default del API: `V1` al crear y el valor actual se conserva al actualizar.
 
 ### Changed

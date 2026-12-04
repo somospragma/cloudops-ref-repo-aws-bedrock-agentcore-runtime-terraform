@@ -17,6 +17,7 @@ terraform.tfvars → variables.tf → data.tf → locals.tf → main.tf → ../
 - AWS CLI configurado con credenciales apropiadas
 - IAM Role para AgentCore creado previamente en el dominio de Seguridad
 - Repositorios ECR con las imágenes de los agentes
+- AWS CLI v2 con las mismas credenciales que Terraform: el módulo la usa para adoptar el log group del endpoint DEFAULT
 
 ## Ejecución
 
